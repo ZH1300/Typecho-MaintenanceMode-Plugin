@@ -1,29 +1,41 @@
 <?php
 /**
- * Typecho 站点维护插件（可自定义联系邮箱 + 动态实时时间）
+ * Typecho 站点维护插件（支持管理员绕过 + 动态实时时间）
  *
  * @package MaintenanceMode
  * @author I'm ZH
- * @version 1.1.1
+ * @version 1.1.2
  * @link http://imzh.cn/
  */
 
 class MaintenanceMode_Plugin implements Typecho_Plugin_Interface
 {
-    // 激活插件：注册 beforeRender 钩子
+    /**
+     * 激活插件：注册 beforeRender 钩子
+     *
+     * @return string
+     */
     public static function activate()
     {
         Typecho_Plugin::factory('Widget_Archive')->beforeRender = array('MaintenanceMode_Plugin', 'checkMaintenanceMode');
-        return 'MaintenanceMode 插件已激活，请前往设置开启维护模式并填写联系邮箱。';
+        return '维护模式插件已激活，请前往设置开启并填写联系邮箱。';
     }
 
-    // 禁用插件
+    /**
+     * 禁用插件
+     *
+     * @return string
+     */
     public static function deactivate()
     {
-        return 'MaintenanceMode 插件已禁用，网站恢复正常访问。';
+        return '维护模式插件已禁用，网站恢复正常访问。';
     }
 
-    // 检查维护模式，若开启则输出美观的维护页面
+    /**
+     * 检查维护模式：若开启且当前用户非管理员则输出维护页面
+     *
+     * @return void
+     */
     public static function checkMaintenanceMode()
     {
         $options = Helper::options();
@@ -34,32 +46,59 @@ class MaintenanceMode_Plugin implements Typecho_Plugin_Interface
             return;
         }
 
-        // 获取自定义联系邮箱（如果没有设置则使用默认值）
+        // 管理员绕过维护模式（登录且具备管理员权限）
+        if (self::isAdministrator()) {
+            return;
+        }
+
+        // 获取联系邮箱
         $contactEmail = !empty($pluginConfig->contactEmail) ? $pluginConfig->contactEmail : 'support@example.com';
 
-        // 输出美观的维护页面（动态时间由 JS 生成）
+        // 发送 503 状态码和重试头，利于 SEO
+        if (!headers_sent()) {
+            header('HTTP/1.1 503 Service Unavailable');
+            header('Retry-After: 3600'); // 1小时后重试
+            header('Content-Type: text/html; charset=utf-8');
+        }
+
+        // 输出维护页面并终止执行
         echo self::getMaintenanceHtml($contactEmail);
         exit;
     }
 
     /**
-     * 生成美观的维护页面 HTML（内嵌样式，支持深色模式，动态邮箱，动态实时时钟）
+     * 判断当前登录用户是否为管理员
+     *
+     * @return bool
+     */
+    private static function isAdministrator()
+    {
+        try {
+            $user = Typecho_Widget::widget('Widget_User');
+            return $user->hasLogin() && $user->pass('administrator', true);
+        } catch (Exception $e) {
+            return false;
+        }
+    }
+
+    /**
+     * 生成美观的维护页面 HTML（深色模式自适应、动态实时时钟、可配置联系邮箱）
      *
      * @param string $email 联系邮箱
      * @return string
      */
     private static function getMaintenanceHtml($email)
     {
-        // 安全转义邮箱地址，防止 XSS
         $emailSafe = htmlspecialchars($email, ENT_QUOTES, 'UTF-8');
-        
+
         return <<<HTML
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>网站维护中 | 即将归来</title>
+    <meta name="robots" content="noindex, nofollow">
+    <title>网站维护中 · 即将归来</title>
     <style>
         * {
             margin: 0;
@@ -101,18 +140,10 @@ class MaintenanceMode_Plugin implements Typecho_Plugin_Interface
             filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.08));
         }
 
-        .icon-group span {
-            display: inline-block;
-            transition: transform 0.2s ease;
-        }
-
-        .icon-group span:hover {
-            transform: scale(1.02);
-        }
-
         .spinner-wrapper {
             margin: 1.5rem 0 1rem;
         }
+
         .spinner {
             width: 48px;
             height: 48px;
@@ -184,7 +215,6 @@ class MaintenanceMode_Plugin implements Typecho_Plugin_Interface
             transform: translateY(1px);
         }
 
-        /* 动态时间样式 */
         .current-time {
             font-size: 0.85rem;
             color: #5b6e8c;
@@ -286,7 +316,6 @@ class MaintenanceMode_Plugin implements Typecho_Plugin_Interface
         }
     </style>
     <script>
-        // 动态实时时钟（每秒更新）
         function updateClock() {
             var now = new Date();
             var year = now.getFullYear();
@@ -297,11 +326,8 @@ class MaintenanceMode_Plugin implements Typecho_Plugin_Interface
             var seconds = String(now.getSeconds()).padStart(2, '0');
             var dateTimeStr = year + '-' + month + '-' + day + ' ' + hours + ':' + minutes + ':' + seconds;
             var timeElement = document.getElementById('liveClock');
-            if (timeElement) {
-                timeElement.textContent = dateTimeStr;
-            }
+            if (timeElement) timeElement.textContent = dateTimeStr;
         }
-        // 页面加载完成后立即显示并开始每秒更新
         window.addEventListener('DOMContentLoaded', function() {
             updateClock();
             setInterval(updateClock, 1000);
@@ -311,35 +337,20 @@ class MaintenanceMode_Plugin implements Typecho_Plugin_Interface
 <body>
     <div class="maintenance-card">
         <div class="icon-group">
-            <span>🔧</span>
-            <span>⚙️</span>
-            <span>🛠️</span>
+            <span>🔧</span><span>⚙️</span><span>🛠️</span>
         </div>
         <div class="spinner-wrapper">
-            <div class="spinner" aria-label="维护进行中"></div>
+            <div class="spinner" aria-label="系统维护中"></div>
         </div>
         <h1>网站维护中</h1>
-        <p class="message">
-            为了提供更稳定、更优质的服务，我们正在对网站进行系统升级与维护。
-        </p>
-        <p class="message">
-            网站暂时无法访问，技术人员正在全力工作中 🚀
-        </p>
-        <div class="sub-message">
-            ⏱️ 预计很快恢复 · 感谢您的耐心
-        </div>
-        <button class="refresh-btn" onclick="window.location.reload();">
-            🔄 刷新页面
-        </button>
-        <!-- 动态实时时间显示，初始文本由 JS 填充 -->
-        <div class="current-time">
-            🕒 当前时间：<span id="liveClock">--:--:--</span>
-        </div>
+        <p class="message">为了提供更稳定、更优质的服务，我们正在对网站进行系统升级与维护。</p>
+        <p class="message">技术人员正在全力工作中 🚀，网站暂时无法访问。</p>
+        <div class="sub-message">⏱️ 预计很快恢复 · 感谢您的耐心</div>
+        <button class="refresh-btn" onclick="window.location.reload();">🔄 刷新页面</button>
+        <div class="current-time">🕒 当前时间：<span id="liveClock">--:--:--</span></div>
         <div class="contact">
             📧 如有紧急事宜，请发送邮件至 <a href="mailto:{$emailSafe}">{$emailSafe}</a>
-            <div class="small-note">
-                您稍后可以点击上方按钮重新访问，或等待维护完成后自动恢复。
-            </div>
+            <div class="small-note">您稍后可以点击上方按钮重新访问，或等待维护完成后自动恢复。</div>
         </div>
     </div>
 </body>
@@ -347,42 +358,50 @@ class MaintenanceMode_Plugin implements Typecho_Plugin_Interface
 HTML;
     }
 
-    // 插件配置页面（后台）
+    /**
+     * 插件配置页面（后台）
+     *
+     * @param Typecho_Widget_Helper_Form $form
+     * @return void
+     */
     public static function config(Typecho_Widget_Helper_Form $form)
     {
-        // 添加版权信息块（只读，不参与保存）
-        $copyright = new Typecho_Widget_Helper_Layout('div', array(
-            'style' => 'margin-bottom: 20px; padding: 12px; background: #f9f9f9; border-left: 4px solid #467b96; font-size: 13px; line-height: 1.5;'
+        // 版权及提示信息（不参与保存）
+        $info = new Typecho_Widget_Helper_Layout('div', array(
+            'style' => 'margin-bottom:20px; padding:12px; background:#f9f9f9; border-left:4px solid #467b96; font-size:13px;'
         ));
-        $copyright->html('<strong>📦 插件信息</strong><br>
-                         名称：MaintenanceMode &nbsp;<b>·</b>&nbsp; 
-                         作者：I\'m ZH &nbsp;<b>·</b>&nbsp; 
-                         主页：<a href="http://imzh.cn/" target="_blank">http://imzh.cn/</a><br>
-                         💡 开启维护模式后，仅登录后台的管理员可正常访问前台，其他访客将看到美观的维护页面。');
-        $form->addItem($copyright);
+        $info->html('<strong>📦 维护模式插件</strong><br>
+                    作者：I\'m ZH · 主页：<a href="http://imzh.cn/" target="_blank">http://imzh.cn/</a><br>
+                    💡 开启后，<strong>已登录的管理员</strong>仍可正常访问前台，其他访客将看到维护页面。');
+        $form->addItem($info);
 
-        // 维护模式开关
+        // 维护开关
         $maintenanceMode = new Typecho_Widget_Helper_Form_Element_Radio(
             'maintenanceMode',
             array('0' => '关闭', '1' => '开启'),
             '0',
             _t('站点维护模式'),
-            _t('开启后，所有访客将看到美观的维护页面（管理员仍可登录后台）')
+            _t('开启后所有访客（非管理员）将看到维护页面。')
         );
         $form->addInput($maintenanceMode);
 
-        // 联系邮箱配置（可自定义）
+        // 联系邮箱
         $contactEmail = new Typecho_Widget_Helper_Form_Element_Text(
             'contactEmail',
             null,
             'support@example.com',
             _t('联系邮箱'),
-            _t('填写用于接收紧急事宜的邮箱地址，将显示在维护页面中。')
+            _t('该邮箱将显示在维护页面，供访客紧急联系。')
         );
         $form->addInput($contactEmail);
     }
 
-    // 个人配置（本插件不需要）
+    /**
+     * 个人配置（本插件不需要）
+     *
+     * @param Typecho_Widget_Helper_Form $form
+     * @return void
+     */
     public static function personalConfig(Typecho_Widget_Helper_Form $form)
     {
     }
