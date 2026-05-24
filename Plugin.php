@@ -1,10 +1,10 @@
 <?php
 /**
- * Typecho 站点维护插件（支持管理员绕过 + 动态实时时间）
+ * Typecho 站点维护插件（支持管理员绕过开关 + 动态实时时间）
  *
  * @package MaintenanceMode
  * @author I'm ZH
- * @version 1.1.2
+ * @version 1.1.3
  * @link http://imzh.cn/
  */
 
@@ -18,7 +18,7 @@ class MaintenanceMode_Plugin implements Typecho_Plugin_Interface
     public static function activate()
     {
         Typecho_Plugin::factory('Widget_Archive')->beforeRender = array('MaintenanceMode_Plugin', 'checkMaintenanceMode');
-        return '维护模式插件已激活，请前往设置开启并填写联系邮箱。';
+        return '维护模式插件已激活，请前往设置开启并填写相关选项。';
     }
 
     /**
@@ -32,7 +32,7 @@ class MaintenanceMode_Plugin implements Typecho_Plugin_Interface
     }
 
     /**
-     * 检查维护模式：若开启且当前用户非管理员则输出维护页面
+     * 检查维护模式：若开启且满足条件则输出维护页面
      *
      * @return void
      */
@@ -46,9 +46,10 @@ class MaintenanceMode_Plugin implements Typecho_Plugin_Interface
             return;
         }
 
-        // 管理员绕过维护模式（登录且具备管理员权限）
-        if (self::isAdministrator()) {
-            return;
+        // 判断是否允许管理员绕过（默认允许）
+        $allowAdminBypass = !isset($pluginConfig->adminBypass) || $pluginConfig->adminBypass == '1';
+        if ($allowAdminBypass && self::isAdministrator()) {
+            return; // 管理员绕过，正常访问前台
         }
 
         // 获取联系邮箱
@@ -366,13 +367,13 @@ HTML;
      */
     public static function config(Typecho_Widget_Helper_Form $form)
     {
-        // 版权及提示信息（不参与保存）
+        // 版权及提示信息
         $info = new Typecho_Widget_Helper_Layout('div', array(
             'style' => 'margin-bottom:20px; padding:12px; background:#f9f9f9; border-left:4px solid #467b96; font-size:13px;'
         ));
         $info->html('<strong>📦 维护模式插件</strong><br>
                     作者：I\'m ZH · 主页：<a href="http://imzh.cn/" target="_blank">http://imzh.cn/</a><br>
-                    💡 开启后，<strong>已登录的管理员</strong>仍可正常访问前台，其他访客将看到维护页面。');
+                    💡 开启后，可根据下方选项决定是否允许管理员访问前台。');
         $form->addItem($info);
 
         // 维护开关
@@ -381,9 +382,19 @@ HTML;
             array('0' => '关闭', '1' => '开启'),
             '0',
             _t('站点维护模式'),
-            _t('开启后所有访客（非管理员）将看到维护页面。')
+            _t('开启后，非管理员访客将看到维护页面。')
         );
         $form->addInput($maintenanceMode);
+
+        // 管理员绕过开关
+        $adminBypass = new Typecho_Widget_Helper_Form_Element_Radio(
+            'adminBypass',
+            array('1' => '开启', '0' => '关闭'),
+            '1',
+            _t('允许管理员绕过维护模式'),
+            _t('开启后，已登录的管理员可以正常访问前台（不显示维护页面）；关闭后，管理员同样会看到维护页面。')
+        );
+        $form->addInput($adminBypass);
 
         // 联系邮箱
         $contactEmail = new Typecho_Widget_Helper_Form_Element_Text(
